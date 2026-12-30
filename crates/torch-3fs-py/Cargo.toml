@@ -13,6 +13,6 @@ crate-type = ["cdylib"]
 
 [dependencies]
 torch-3fs-core = { path = "../torch-3fs-core" }
-hf3fs-usrbio-sys = { git = "https://github.com/3fs-ext/lance-3fs.git", rev = "410eb2ec16de66c97b52d4e491d4f2c675f80dce" }
+hf3fs-usrbio-sys = { git = "https://github.com/3fs-ext/lance-3fs.git", rev = "bb9dc60c23101d854688c27a33ce8d998f6c73ef" }
 pyo3 = { version = "0.29", features = ["extension-module", "abi3-py311"] }
 libc.workspace = true

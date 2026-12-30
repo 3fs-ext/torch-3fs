@@ -62,6 +62,21 @@ large sequential checkpoint writes and parallel model-weight reads.
 
 ## Installation
 
+### Prebuilt abi3 wheels
+
+Download the matching `abi3` wheel (CPython 3.11+, Linux x86_64 / aarch64) from
+[GitHub Releases](https://github.com/3fs-ext/torch-3fs/releases) and install it:
+
+```bash
+pip install torch_3fs-0.1.0-cp311-abi3-manylinux_2_28_x86_64.whl
+```
+
+Once PyPI publishing is enabled, `pip install torch-3fs` works as well. The wheel has
+no declared runtime dependencies; install `torch` / `safetensors` separately for the
+PyTorch adapters.
+
+### Build from source
+
 Requirements:
 
 - Rust `1.98.0+` (the repository pins `1.98.1` in `rust-toolchain.toml`)

@@ -12,3 +12,8 @@ build/
 /bench-offline/
 /bench-results/
 scripts/*.live.env
+.venv*/
+.env
+.env.*
+*.pem
+*.key

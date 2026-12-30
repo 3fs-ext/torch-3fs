@@ -17,7 +17,7 @@ checksum = "2304e00983f87ffb38b55b444b5e3b60a884b5d30c0fca7d82fe33449bbe55ea"
 [[package]]
 name = "hf3fs-usrbio-sys"
 version = "0.1.0"
-source = "git+https://github.com/3fs-ext/lance-3fs.git?rev=410eb2ec16de66c97b52d4e491d4f2c675f80dce#410eb2ec16de66c97b52d4e491d4f2c675f80dce"
+source = "git+https://github.com/3fs-ext/lance-3fs.git?rev=bb9dc60c23101d854688c27a33ce8d998f6c73ef#bb9dc60c23101d854688c27a33ce8d998f6c73ef"
 dependencies = [
  "libc",
  "libloading",

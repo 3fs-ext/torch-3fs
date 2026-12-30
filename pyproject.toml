@@ -9,10 +9,24 @@ requires-python = ">=3.11"
 license = { text = "Apache-2.0" }
 description = "DeepSeek 3FS USRBIO high-throughput checkpoint and model-weight I/O plugin for PyTorch"
 readme = "README.md"
+keywords = [
+    "3fs",
+    "deepseek",
+    "rdma",
+    "usrbio",
+    "pytorch",
+    "safetensors",
+    "checkpoint",
+]
 classifiers = [
     "Programming Language :: Rust",
     "Programming Language :: Python :: Implementation :: CPython",
 ]
+
+[project.urls]
+Homepage = "https://github.com/3fs-ext/torch-3fs"
+Repository = "https://github.com/3fs-ext/torch-3fs"
+Issues = "https://github.com/3fs-ext/torch-3fs/issues"
 
 [tool.maturin]
 manifest-path = "crates/torch-3fs-py/Cargo.toml"
