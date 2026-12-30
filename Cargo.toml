@@ -1,0 +1,19 @@
+[workspace]
+members = ["crates/torch-3fs-core", "crates/torch-3fs-py"]
+resolver = "2"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.98.0"
+license = "Apache-2.0"
+repository = "https://github.com/3fs-ext/torch-3fs"
+
+[workspace.dependencies]
+libc = "0.2"
+log = "0.4"
+thiserror = "2"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
