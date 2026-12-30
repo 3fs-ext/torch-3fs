@@ -209,3 +209,130 @@ def test_safetensors_config_keyword(tmp_path):
     loaded = t3st.load_file(path, config=cfg)
     for key, value in tensors.items():
         assert _bit_equal(loaded[key], value)
+
+
+def test_patch_safetensors_context_manager_and_restore(tmp_path, monkeypatch):
+    import safetensors.torch as st
+
+    orig_save = st.save_file
+    orig_load = st.load_file
+    calls = {"write": 0, "read": 0}
+    real_write = t3st._torch_3fs.write_ranges_from_buffers
+    real_read = t3st._torch_3fs.read_ranges_into_buffers
+
+    def counting_write(*args, **kwargs):
+        calls["write"] += 1
+        return real_write(*args, **kwargs)
+
+    def counting_read(*args, **kwargs):
+        calls["read"] += 1
+        return real_read(*args, **kwargs)
+
+    monkeypatch.setattr(t3st._torch_3fs, "write_ranges_from_buffers", counting_write)
+    monkeypatch.setattr(t3st._torch_3fs, "read_ranges_into_buffers", counting_read)
+
+    tensors = {"x": torch.arange(16, dtype=torch.float32).reshape(4, 4)}
+    path = tmp_path / "patched.safetensors"
+
+    class TiedModel(torch.nn.Module):
+        def __init__(self) -> None:
+            super().__init__()
+            self.a = torch.nn.Linear(4, 4, bias=False)
+            self.b = torch.nn.Linear(4, 4, bias=False)
+            self.b.weight = self.a.weight
+
+    with t3st.patch_safetensors() as patch:
+        assert patch is not None
+        assert st.save_file is not orig_save
+        assert st.load_file is not orig_load
+        assert st.save_file.__name__ == "save_file"
+        assert st.load_file.__name__ == "load_file"
+
+        st.save_file(tensors, path)
+        assert calls["write"] == 1
+        assert path.exists()
+
+        loaded = st.load_file(path, "cpu")
+        assert calls["read"] == 1
+        assert torch.equal(loaded["x"], tensors["x"])
+
+        model = TiedModel()
+        model_path = tmp_path / "model.safetensors"
+        st.save_model(model, str(model_path))
+        assert calls["write"] == 2
+        assert model_path.exists()
+        loaded_model = t3st.load_file(model_path)
+        assert set(loaded_model) == {"a.weight"}
+        assert torch.equal(loaded_model["a.weight"], model.a.weight)
+
+    assert st.save_file is orig_save
+    assert st.load_file is orig_load
+    # Idempotent unpatch after context exit.
+    patch.unpatch()
+
+
+def test_load_file_positional_device_argument(tmp_path):
+    path = tmp_path / "positional.safetensors"
+    tensors = {"a": torch.arange(8, dtype=torch.float32)}
+    t3st.save_file(tensors, path)
+    loaded = t3st.load_file(path, "cpu")
+    assert torch.equal(loaded["a"], tensors["a"])
+
+
+def test_patch_safetensors_rebinds_and_restores_framework_aliases(monkeypatch):
+    import sys
+    import types
+
+    import safetensors.torch as st
+
+    orig_save = st.save_file
+    orig_load = st.load_file
+    mock_mod = types.ModuleType("transformers._mock_modeling")
+    mock_mod.safe_save_file = orig_save
+    mock_mod.safe_load_file = orig_load
+    monkeypatch.setitem(sys.modules, mock_mod.__name__, mock_mod)
+
+    patch = t3st.patch_safetensors()
+    try:
+        assert st.save_file is not orig_save
+        assert st.load_file is not orig_load
+        assert mock_mod.__dict__["safe_save_file"] is st.save_file
+        assert mock_mod.__dict__["safe_load_file"] is st.load_file
+    finally:
+        patch.unpatch()
+
+    assert st.save_file is orig_save
+    assert st.load_file is orig_load
+    assert mock_mod.__dict__["safe_save_file"] is orig_save
+    assert mock_mod.__dict__["safe_load_file"] is orig_load
+
+
+def test_patch_safetensors_nested_lifo(monkeypatch):
+    import sys
+    import types
+
+    import safetensors.torch as st
+
+    f0 = st.save_file
+    l0 = st.load_file
+    mock_mod = types.ModuleType("accelerate._mock_alias")
+    mock_mod.save_alias = f0
+    mock_mod.load_alias = l0
+    monkeypatch.setitem(sys.modules, mock_mod.__name__, mock_mod)
+
+    with t3st.patch_safetensors():
+        f1, l1 = st.save_file, st.load_file
+        assert f1 is not f0 and l1 is not l0
+        assert mock_mod.__dict__["save_alias"] is f1
+        assert mock_mod.__dict__["load_alias"] is l1
+        with t3st.patch_safetensors(pin_memory=False):
+            f2, l2 = st.save_file, st.load_file
+            assert f2 is not f1 and l2 is not l1
+            assert mock_mod.__dict__["save_alias"] is f2
+            assert mock_mod.__dict__["load_alias"] is l2
+        assert st.save_file is f1 and st.load_file is l1
+        assert mock_mod.__dict__["save_alias"] is f1
+        assert mock_mod.__dict__["load_alias"] is l1
+    assert st.save_file is f0 and st.load_file is l0
+    assert mock_mod.__dict__["save_alias"] is f0
+    assert mock_mod.__dict__["load_alias"] is l0

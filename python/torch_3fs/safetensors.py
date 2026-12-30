@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import struct
+import sys
 import warnings
 from collections.abc import Mapping
 from typing import Any
@@ -284,8 +285,8 @@ def _resolve_pin_memory(pin_memory: bool | None, device: Any) -> bool:
 
 def load_file(
     filename: os.PathLike[str] | str,
-    *,
     device: Any = "cpu",
+    *,
     pin_memory: bool | None = None,
     config: EngineConfig | None = None,
 ) -> dict[str, torch.Tensor]:
@@ -314,4 +315,130 @@ def load_file(
     return tensors
 
 
-__all__ = ["load_file", "save_file"]
+class _SafetensorsPatch:
+    """Handle returned by :func:`patch_safetensors`.
+
+    Installs ``torch_3fs.safetensors.save_file`` / ``load_file`` on
+    ``safetensors.torch`` (plus existing function-pointer aliases in imported
+    ``transformers*`` / ``accelerate*`` / ``peft*`` modules) and restores them
+    on :meth:`unpatch` or at the end of a ``with`` block.
+    """
+
+    def __init__(
+        self,
+        *,
+        config: EngineConfig | None = None,
+        pin_memory: bool | None = None,
+    ) -> None:
+        import safetensors.torch as _st
+
+        self._st = _st
+        self._config = config
+        self._pin_memory = pin_memory
+        self._orig_save = _st.save_file
+        self._orig_load = _st.load_file
+        self._aliases: list[tuple[Any, str, Any, Any]] = []
+        self._active = False
+
+        def patched_save_file(tensors, filename, metadata=None):
+            return save_file(tensors, filename, metadata, config=self._config)
+
+        def patched_load_file(filename, device="cpu", **kwargs):
+            return load_file(
+                filename,
+                device,
+                pin_memory=self._pin_memory,
+                config=self._config,
+            )
+
+        patched_save_file.__name__ = "save_file"
+        patched_load_file.__name__ = "load_file"
+        patched_save_file.__doc__ = (
+            "safetensors.torch.save_file patched by torch_3fs.safetensors.patch_safetensors"
+        )
+        patched_load_file.__doc__ = (
+            "safetensors.torch.load_file patched by torch_3fs.safetensors.patch_safetensors"
+        )
+        self._patched_save = patched_save_file
+        self._patched_load = patched_load_file
+
+        old_pairs = (
+            (self._orig_save, patched_save_file),
+            (self._orig_load, patched_load_file),
+        )
+        # Rebind function-pointer aliases in already-imported HF/Accelerate/PEFT
+        # modules by inspecting mod.__dict__ directly (never triggering
+        # transformers' _LazyModule.__getattr__).
+        for mod_name, mod in list(sys.modules.items()):
+            if not isinstance(mod_name, str) or not mod_name.startswith(
+                ("transformers", "accelerate", "peft")
+            ):
+                continue
+            if mod is None:
+                continue
+            try:
+                mod_dict = mod.__dict__
+            except Exception:
+                continue
+            if not isinstance(mod_dict, dict):
+                continue
+            for attr, value in list(mod_dict.items()):
+                for old_fn, new_fn in old_pairs:
+                    if value is old_fn:
+                        mod_dict[attr] = new_fn
+                        self._aliases.append((mod, attr, old_fn, new_fn))
+                        break
+
+        self._st.save_file = patched_save_file
+        self._st.load_file = patched_load_file
+        self._active = True
+
+    def unpatch(self) -> None:
+        """Restore the original ``safetensors.torch`` functions and aliases."""
+        if not self._active:
+            return
+        self._active = False
+        st_dict = self._st.__dict__
+        if st_dict.get("save_file") is self._patched_save:
+            self._st.save_file = self._orig_save
+        if st_dict.get("load_file") is self._patched_load:
+            self._st.load_file = self._orig_load
+        for mod, attr, old_fn, new_fn in reversed(self._aliases):
+            try:
+                mod_dict = mod.__dict__
+            except Exception:
+                continue
+            if isinstance(mod_dict, dict) and mod_dict.get(attr) is new_fn:
+                mod_dict[attr] = old_fn
+        self._aliases.clear()
+
+    def __enter__(self) -> "_SafetensorsPatch":
+        return self
+
+    def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> bool:
+        self.unpatch()
+        return False
+
+
+def patch_safetensors(
+    *,
+    config: EngineConfig | None = None,
+    pin_memory: bool | None = None,
+) -> _SafetensorsPatch:
+    """Monkey-patch ``safetensors.torch.save_file`` / ``load_file`` to use torch-3fs.
+
+    Intercepts ``safetensors.torch.save_file``, ``safetensors.torch.save_model``
+    and ``safetensors.torch.load_file`` (lazy ``safe_open`` slicing is not
+    intercepted). Can be used inline or as a context manager::
+
+        patch = patch_safetensors()
+        ...
+        patch.unpatch()
+
+        with patch_safetensors(config=cfg):
+            ...
+    """
+    return _SafetensorsPatch(config=config, pin_memory=pin_memory)
+
+
+__all__ = ["load_file", "patch_safetensors", "save_file"]

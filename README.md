@@ -120,6 +120,17 @@ writes via the 4 MiB-aligned range API. The loader validates header bounds and c
 tensor coverage, supports the full safetensors dtype set, and accepts an optional
 `config=EngineConfig(...)` keyword argument.
 
+Drop-in integration for Hugging Face `Trainer` / `Accelerate` (intercepts
+`safetensors.torch.save_file`, `save_model`, and `load_file`; lazy `safe_open` slicing is
+not intercepted):
+
+```python
+from torch_3fs.safetensors import patch_safetensors
+
+with patch_safetensors():                  # or patch = patch_safetensors(); ...; patch.unpatch()
+    trainer.save_model("/3fs/ckpt")        # save_file / save_model / load_file are intercepted
+```
+
 ### PyTorch Distributed Checkpoint (DCP)
 
 ```python
@@ -202,6 +213,14 @@ fallback, and covers `torch.save` streams, safetensors interoperability with the
 (including a no-DeepSpeed fallback), fork rejection, and spawn workers with pickled
 `EngineConfig`.
 
+### Validation Scope & Known Limitations
+
+- **CPU-verified I/O data plane; GPU staging paths pending hardware E2E**: Both GitHub Actions CI and the 5-node 3FS `vnext` + 25G eRDMA benchmarks (`ecs.c9i.4xlarge`, `torch 2.9.1+cpu`) validate CPU tensor and buffer I/O end to end. While `torch_3fs.safetensors` implements automatic GPU-to-CPU tensor staging on save and `pin_memory` + `non_blocking` H2D transfers on load, those CUDA-specific branches have not yet been benchmarked end to end on multi-GPU nodes.
+- **Adapter-level framework verification**:
+  - **PyTorch DCP (`FSDP2` / `TorchTitan`)**: Verified against `dcp.save`, `dcp.async_save`, and `dcp.load` (single-process canary + 4-rank `mp.spawn` / `gloo` distributed runs on 3FS `vnext`), rather than full multi-GPU FSDP2 training loops.
+  - **DeepSpeed**: Verified against the `CheckpointEngine` protocol (`deepspeed==0.20.4` and zero-dependency fallback). To activate it inside a full DeepSpeed ZeRO training job, pass or register `ThreeFsCheckpointEngine` as the engine's checkpoint backend.
+  - **Hugging Face `Trainer` / `Accelerate`**: Can be enabled in one line with `torch_3fs.safetensors.patch_safetensors()` (intercepts `safetensors.torch.save_file` / `save_model` / `load_file`, and rebinds existing aliases in imported `transformers*` / `accelerate*` / `peft*` modules; lazy `safe_open` slicing is not intercepted). `torch.save` is not monkey-patched; use `torch_3fs.open`. **Megatron-LM** can route `megatron.core.dist_checkpointing` through the PyTorch DCP backend.
+
 ## Benchmarks
 
 Real-cluster T-M3 measurements on Alibaba Cloud (5 nodes, 25G eRDMA on `eth0`,
@@ -254,14 +273,6 @@ Notes:
 Raw artifacts for this run (`raw.jsonl`, `summary.md`, `runtime_meta.json`)
 were produced by `scripts/bench_torch_3fs.py` and are kept locally under
 `bench-results/tm3-live-05/` (git-ignored).
-
-### Validation Scope & Known Limitations
-
-- **CPU-verified I/O data plane; GPU staging paths pending hardware E2E**: Both GitHub Actions CI and the 5-node 3FS `vnext` + 25G eRDMA benchmarks (`ecs.c9i.4xlarge`, `torch 2.9.1+cpu`) validate CPU tensor and buffer I/O end to end. While `torch_3fs.safetensors` implements automatic GPU-to-CPU tensor staging on save and `pin_memory` + `non_blocking` H2D transfers on load, those CUDA-specific branches have not yet been benchmarked end to end on multi-GPU nodes.
-- **Adapter-level framework verification**:
-  - **PyTorch DCP (`FSDP2` / `TorchTitan`)**: Verified against `dcp.save`, `dcp.async_save`, and `dcp.load` (single-process canary + 4-rank `mp.spawn` / `gloo` distributed runs on 3FS `vnext`), rather than full multi-GPU FSDP2 training loops.
-  - **DeepSpeed**: Verified against the `CheckpointEngine` protocol (`deepspeed==0.20.4` and zero-dependency fallback). To activate it inside a full DeepSpeed ZeRO training job, pass or register `ThreeFsCheckpointEngine` as the engine's checkpoint backend.
-  - **Hugging Face `Trainer` / `Accelerate` & `Megatron-LM`**: No automatic monkey-patch is installed on `safetensors.torch` or `torch.save`; frameworks must explicitly invoke `torch_3fs.safetensors` / `torch_3fs.open` (or route `megatron.core.dist_checkpointing` through the PyTorch DCP backend).
 
 ## License
 
